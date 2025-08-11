@@ -5,213 +5,231 @@ from sklearn.preprocessing import StandardScaler
 from typing import Tuple, Optional, Dict, Any
 import os
 
-class HeteroscedasticDataset:
+class HeteroscedasticDataGenerator:
     """
-    生成具有异方差噪声的数据集，用于研究简单L1正则化在不同特征噪声方差不同时的局限性。
-    
-    该数据集旨在展示当不同特征具有不同的噪声分布和方差时，
-    简单的L1正则化（LASSO）无法有效处理这种异质性的问题。
+    Generate datasets with heteroscedastic noise to study limitations of simple L1 regularization.
     """
     
     def __init__(self, 
-                 n_samples: int = 1000, 
-                 n_features: int = 20,
-                 n_informative: int = 5,
-                 noise_type: str = 'heteroscedastic',
-                 random_state: Optional[int] = None):
+                 sample_number: int = 1000, 
+                 feature_number: int = 20,
+                 informative_number: int = 5,
+                 noise_pattern: str = 'heteroscedastic',
+                 random_seed: Optional[int] = None):
         """
-        初始化数据集生成器
-        
+        Initialize the dataset generator.
         Args:
-            n_samples: 样本数量
-            n_features: 特征维度
-            n_informative: 有用特征的数量
-            noise_type: 噪声类型 ('heteroscedastic', 'mixed_distribution', 'outlier_prone')
-            random_state: 随机种子
+            sample_number: Number of samples
+            feature_number: Number of features  
+            informative_number: Number of informative features
+            noise_pattern: Type of noise ('heteroscedastic', 'mixed_distribution', 'outlier_prone')
+            random_seed: Random seed for reproducibility
         """
-        self.n_samples = n_samples
-        self.n_features = n_features
-        self.n_informative = n_informative
-        self.noise_type = noise_type
-        self.random_state = random_state
+        self.sample_number = sample_number
+        self.feature_number = feature_number
+        self.informative_number = informative_number
+        self.noise_pattern = noise_pattern
+        self.random_seed = random_seed
         
-        if random_state is not None:
-            np.random.seed(random_state)
+        if random_seed is not None:
+            np.random.seed(random_seed)
     
-    def _generate_base_features(self) -> np.ndarray:
-        """生成基础特征矩阵"""
-        # 生成相关性不同的特征
-        X = np.random.randn(self.n_samples, self.n_features)
+    def _generate_basic_feature_matrix(self) -> np.ndarray:
+        """Generate basic feature matrix with some correlations
+        Returns:
+            feature_matrix_X: feature matrix (sample_number x feature_number)
+        """
+        # Create random features
+        feature_matrix_X = np.random.randn(self.sample_number, self.feature_number)
         
-        # 添加一些特征间的相关性
-        for i in range(1, min(5, self.n_features)):
-            X[:, i] = 0.7 * X[:, 0] + 0.3 * X[:, i]
+        # Add correlations between features (makes problem more realistic)
+        for feature_idx in range(1, min(5, self.feature_number)):
+            feature_matrix_X[:, feature_idx] = 0.7 * feature_matrix_X[:, 0] + 0.3 * feature_matrix_X[:, feature_idx]
         
-        return X
+        return feature_matrix_X
     
-    def _generate_true_coefficients(self) -> np.ndarray:
-        """生成真实系数，只有部分特征是有用的"""
-        beta = np.zeros(self.n_features)
+    def _generate_true_coefficient_vector(self) -> np.ndarray:
+        """Generate true coefficients
+        Returns:
+            beta_vector: true coefficient vector (feature_number x 1)
+        """
+        beta_vector = np.zeros(self.feature_number)
         
-        # 设置有用特征的系数
-        informative_indices = np.random.choice(
-            self.n_features, 
-            size=self.n_informative, 
+        # Randomly select which features are informative
+        informative_feature_indices = np.random.choice(
+            self.feature_number, 
+            size=self.informative_number, 
             replace=False
         )
         
-        # 给有用特征分配不同大小的系数
-        beta[informative_indices] = np.random.uniform(-3, 3, size=self.n_informative)
+        # Assign different coefficient values to informative features
+        beta_vector[informative_feature_indices] = np.random.uniform(-3, 3, size=self.informative_number)
         
-        # 确保至少有一些显著的系数
-        beta[informative_indices[:2]] = np.array([2.5, -2.0])
+        # Make sure first two coefficients are significant
+        beta_vector[informative_feature_indices[:2]] = np.array([2.5, -2.0])
         
-        self.true_beta = beta
-        self.informative_features = informative_indices
+        self.true_beta_coeffs = beta_vector
+        self.informative_feature_list = informative_feature_indices
         
-        return beta
+        return beta_vector
     
-    def _add_heteroscedastic_noise(self, y_clean: np.ndarray, X: np.ndarray) -> np.ndarray:
-        """添加异方差噪声，更突出特征间的噪声差异"""
-        noise = np.zeros(self.n_samples)
-        
-        if self.noise_type == 'heteroscedastic':
-            # 基于特征值的异方差噪声，差异更明显但保持合理信噪比
-            for i in range(self.n_samples):
-                # 基于多个特征的组合决定噪声方差
-                feature_indicator = X[i, 0] + 0.5 * X[i, 1] - 0.3 * X[i, 2]
-                
-                if feature_indicator < -1.5:
-                    noise_std = 0.1   # 低噪声区域
-                elif feature_indicator < -0.5:
-                    noise_std = 0.3   # 较低噪声区域
-                elif feature_indicator < 0.5:
-                    noise_std = 0.6   # 中等噪声区域
-                elif feature_indicator < 1.5:
-                    noise_std = 1.0   # 较高噪声区域
-                else:
-                    noise_std = 1.5   # 高噪声区域
-                
-                noise[i] = np.random.normal(0, noise_std)
-        
-        elif self.noise_type == 'mixed_distribution':
-            # 不同特征区域使用不同分布，差异更大
-            for i in range(self.n_samples):
-                region = int((X[i, 0] + 2) * self.n_samples / 4) % 3
-                
-                if region == 0:
-                    # 低噪声高斯分布
-                    noise[i] = np.random.normal(0, 0.1)
-                elif region == 1:
-                    # 中等噪声拉普拉斯分布
-                    noise[i] = np.random.laplace(-1, 0)
-                else:
-                    # 高噪声重尾分布
-                    noise[i] = np.random.standard_t(2) 
-        
-        elif self.noise_type == 'outlier_prone':
-            # 特征依赖的异常值，更系统性
-            base_noise = np.random.normal(0, 0.15, self.n_samples)
-            
-            # 基于特征值系统性地添加异常值
-            outlier_prob = 1 / (1 + np.exp(-2 * (X[:, 0] + X[:, 1])))  # Sigmoid 函数
-            outlier_mask = np.random.random(self.n_samples) < outlier_prob * 0.3
-            
-            # 异常值的大小也与特征相关
-            outlier_magnitude = 3.0 + 2.0 * np.abs(X[outlier_mask, 0])
-            base_noise[outlier_mask] += np.random.normal(0, outlier_magnitude)
-            
-            noise = base_noise
-        
-        elif self.noise_type == 'feature_dependent':
-            # 新增：每个特征都有不同的噪声特性
-            noise = np.zeros(self.n_samples)
-            
-            for j in range(min(5, self.n_features)):  # 前5个特征
-                feature_noise_std = 0.1 + 0.3 * j  # 噪声标准差递增
-                feature_weight = np.abs(X[:, j])    # 基于特征值的权重
-                
-                feature_noise = np.random.normal(0, feature_noise_std, self.n_samples)
-                noise += feature_noise * feature_weight / (j + 1)
-        
-        return y_clean + noise
-    
-    def generate_dataset(self) -> Tuple[np.ndarray, np.ndarray, Dict[str, Any]]:
-        """
-        生成完整的数据集，噪声加到X的不同维度
+    def _add_heteroscedastic_noise_to_target(self, y_clean_target: np.ndarray, feature_matrix_X: np.ndarray) -> np.ndarray:
+        """Add different types of noise based on noise_pattern
+        Args:
+            y_clean_target: clean target variable without noise (sample_number x 1)
+            feature_matrix_X: feature matrix (sample_number x feature_number)
         Returns:
-            X: 带噪声的特征矩阵 (n_samples, n_features)
-            y: 目标变量 (n_samples,)
-            info: 包含真实参数和其他信息的字典
+            target_y: target variable with added noise (sample_number x 1)
         """
-        X = self._generate_base_features()
+        noise_array = np.zeros(self.sample_number)
         
-        # 生成真实系数
-        beta = self._generate_true_coefficients()
+        if self.noise_pattern == 'heteroscedastic':
+            # Noise variance depends on feature values - this is the main challenge
+            for sample_idx in range(self.sample_number):
+                # Combine multiple features to determine noise level
+                feature_indicator_value = feature_matrix_X[sample_idx, 0] + 0.5 * feature_matrix_X[sample_idx, 1] - 0.3 * feature_matrix_X[sample_idx, 2]
+                
+                # Different noise levels based on feature combination
+                if feature_indicator_value < -1.5:
+                    noise_std_value = 0.1   # Low noise region
+                elif feature_indicator_value < -0.5:
+                    noise_std_value = 0.3   # Slightly higher noise
+                elif feature_indicator_value < 0.5:
+                    noise_std_value = 0.6   # Medium noise
+                elif feature_indicator_value < 1.5:
+                    noise_std_value = 1.0   # High noise
+                else:
+                    noise_std_value = 1.5   # Very high noise region
+                
+                noise_array[sample_idx] = np.random.normal(0, noise_std_value)
         
-        # 计算无噪声的目标变量
-        y_clean = X @ beta
+        elif self.noise_pattern == 'mixed_distribution':
+            # Different regions have different noise distributions
+            for sample_idx in range(self.sample_number):
+                region_type = int((feature_matrix_X[sample_idx, 0] + 2) * self.sample_number / 4) % 3
+                
+                if region_type == 0:
+                    # Region 1: Low noise with normal distribution
+                    noise_array[sample_idx] = np.random.normal(0, 0.1)
+                elif region_type == 1:
+                    # Region 2: Medium noise with Laplace distribution
+                    noise_array[sample_idx] = np.random.laplace(-1, 0)
+                else:
+                    # Region 3: High noise with heavy-tailed distribution
+                    noise_array[sample_idx] = np.random.standard_t(2) 
         
-        # 添加异方差噪声
-        y = self._add_heteroscedastic_noise(y_clean, X)
+        elif self.noise_pattern == 'outlier_prone':
+            # Base noise plus systematic outliers
+            base_noise_array = np.random.normal(0, 0.15, self.sample_number)
+            
+            # Probability of outliers depends on features (using sigmoid function)
+            outlier_probability = 1 / (1 + np.exp(-2 * (feature_matrix_X[:, 0] + feature_matrix_X[:, 1])))
+            outlier_mask_array = np.random.random(self.sample_number) < outlier_probability * 0.3
+            
+            # Outlier magnitude also depends on features
+            outlier_magnitude_values = 3.0 + 2.0 * np.abs(feature_matrix_X[outlier_mask_array, 0])
+            base_noise_array[outlier_mask_array] += np.random.normal(0, outlier_magnitude_values)
+            
+            noise_array = base_noise_array
         
-        # 收集信息
-        info = {
-            'true_beta': self.true_beta,
-            'informative_features': self.informative_features,
-            'noise_type': self.noise_type,
-            'y_clean': y_clean,
-            'noise_variance_by_region': self._compute_noise_stats(X, y - y_clean)
+        elif self.noise_pattern == 'feature_dependent':
+            # Each feature contributes different noise characteristics
+            noise_array = np.zeros(self.sample_number)
+            
+            for feature_j in range(min(5, self.feature_number)):  # Use first 5 features
+                feature_noise_std_val = 0.1 + 0.3 * feature_j  # Increasing noise standard deviation
+                feature_weight_val = np.abs(feature_matrix_X[:, feature_j])    # Weight based on feature values
+                
+                feature_noise_component = np.random.normal(0, feature_noise_std_val, self.sample_number)
+                noise_array += feature_noise_component * feature_weight_val / (feature_j + 1)
+        
+        return y_clean_target + noise_array
+    
+    def generate_complete_dataset(self) -> Tuple[np.ndarray, np.ndarray, Dict[str, Any]]:
+        """generate complete dataset with heteroscedastic noise
+        Returns:
+            feature_matrix_X: feature matrix with noise (sample_number x feature_number)
+            target_y: target variable (sample_number x 1)
+            dataset_info: dictionary containing true parameters and other information
+        """
+        feature_matrix_X = self._generate_basic_feature_matrix()
+        
+        # generate true coefficients
+        beta_coefficients = self._generate_true_coefficient_vector()
+        
+        # compute clean target variable without noise
+        y_clean_values = feature_matrix_X @ beta_coefficients
+        
+        # add heteroscedastic noise
+        target_y = self._add_heteroscedastic_noise_to_target(y_clean_values, feature_matrix_X)
+        
+        dataset_info = {
+            'true_beta_coeffs': self.true_beta_coeffs,
+            'informative_feature_list': self.informative_feature_list,
+            'noise_pattern': self.noise_pattern,
+            'y_clean_values': y_clean_values,
+            'noise_variance_by_regions': self._compute_noise_statistical_info(feature_matrix_X, target_y - y_clean_values)
         }
         
-        return X, y, info
+        return feature_matrix_X, target_y, dataset_info
     
-    def _compute_noise_stats(self, X: np.ndarray, noise: np.ndarray) -> Dict[str, float]:
-        """计算不同区域的噪声统计信息"""
-        stats = {}
+    def _compute_noise_statistical_info(self, feature_matrix_X: np.ndarray, noise_array: np.ndarray) -> Dict[str, float]:
+        """compute noise statistical information for different regions
+        Args:
+            feature_matrix_X: feature matrix (sample_number x feature_number)
+            noise_array: noise array (sample_number x 1)
+        Returns:
+            statistical_results: dictionary containing noise statistics
+        """
+        statistical_results = {}
         
-        if self.noise_type == 'heteroscedastic':
-            feature_indicator = X[:, 0] + 0.5 * X[:, 1] - 0.3 * X[:, 2]
+        if self.noise_pattern == 'heteroscedastic':
+            feature_indicator_val = feature_matrix_X[:, 0] + 0.5 * feature_matrix_X[:, 1] - 0.3 * feature_matrix_X[:, 2]
             
-            very_low_region = feature_indicator < -1.5
-            low_region = (feature_indicator >= -1.5) & (feature_indicator < -0.5)
-            mid_region = (feature_indicator >= -0.5) & (feature_indicator < 0.5)
-            high_region = (feature_indicator >= 0.5) & (feature_indicator < 1.5)
-            very_high_region = feature_indicator >= 1.5
+            very_low_region_mask = feature_indicator_val < -1.5
+            low_region_mask = (feature_indicator_val >= -1.5) & (feature_indicator_val < -0.5)
+            mid_region_mask = (feature_indicator_val >= -0.5) & (feature_indicator_val < 0.5)
+            high_region_mask = (feature_indicator_val >= 0.5) & (feature_indicator_val < 1.5)
+            very_high_region_mask = feature_indicator_val >= 1.5
             
-            stats['very_low_region_var'] = np.var(noise[very_low_region]) if np.any(very_low_region) else 0
-            stats['low_region_var'] = np.var(noise[low_region]) if np.any(low_region) else 0
-            stats['mid_region_var'] = np.var(noise[mid_region]) if np.any(mid_region) else 0
-            stats['high_region_var'] = np.var(noise[high_region]) if np.any(high_region) else 0
-            stats['very_high_region_var'] = np.var(noise[very_high_region]) if np.any(very_high_region) else 0
+            statistical_results['very_low_region_var'] = np.var(noise_array[very_low_region_mask]) if np.any(very_low_region_mask) else 0
+            statistical_results['low_region_var'] = np.var(noise_array[low_region_mask]) if np.any(low_region_mask) else 0
+            statistical_results['mid_region_var'] = np.var(noise_array[mid_region_mask]) if np.any(mid_region_mask) else 0
+            statistical_results['high_region_var'] = np.var(noise_array[high_region_mask]) if np.any(high_region_mask) else 0
+            statistical_results['very_high_region_var'] = np.var(noise_array[very_high_region_mask]) if np.any(very_high_region_mask) else 0
             
-            # 计算噪声方差比值（最大/最小）
-            variances = [v for v in [stats['very_low_region_var'], stats['low_region_var'], 
-                                   stats['mid_region_var'], stats['high_region_var'], 
-                                   stats['very_high_region_var']] if v > 0]
-            if len(variances) > 1:
-                stats['variance_ratio'] = max(variances) / min(variances)
+            # compute noise variance ratio (max/min)
+            variance_list = [v for v in [statistical_results['very_low_region_var'], statistical_results['low_region_var'], 
+                                   statistical_results['mid_region_var'], statistical_results['high_region_var'], 
+                                   statistical_results['very_high_region_var']] if v > 0]
+            if len(variance_list) > 1:
+                statistical_results['variance_ratio'] = max(variance_list) / min(variance_list)
         
-        elif self.noise_type == 'feature_dependent':
-            # 计算每个特征相关的噪声方差
-            for j in range(min(5, X.shape[1])):
-                feature_mask = np.abs(X[:, j]) > np.median(np.abs(X[:, j]))
-                stats[f'feature_{j}_high_var'] = np.var(noise[feature_mask]) if np.any(feature_mask) else 0
-                stats[f'feature_{j}_low_var'] = np.var(noise[~feature_mask]) if np.any(~feature_mask) else 0
+        elif self.noise_pattern == 'feature_dependent':
+            # compute each feature related noise variance
+            for feature_j in range(min(5, feature_matrix_X.shape[1])):
+                feature_mask_array = np.abs(feature_matrix_X[:, feature_j]) > np.median(np.abs(feature_matrix_X[:, feature_j]))
+                statistical_results[f'feature_{feature_j}_high_var'] = np.var(noise_array[feature_mask_array]) if np.any(feature_mask_array) else 0
+                statistical_results[f'feature_{feature_j}_low_var'] = np.var(noise_array[~feature_mask_array]) if np.any(~feature_mask_array) else 0
         
-        stats['overall_noise_var'] = np.var(noise)
-        stats['noise_std'] = np.std(noise)
-        stats['noise_range'] = np.max(noise) - np.min(noise)
+        statistical_results['overall_noise_var'] = np.var(noise_array)
+        statistical_results['noise_std'] = np.std(noise_array)
+        statistical_results['noise_range'] = np.max(noise_array) - np.min(noise_array)
         
-        return stats
+        return statistical_results
     
-    def plot_noise_analysis(self, X: np.ndarray, y: np.ndarray, info: Dict[str, Any]):
-        """可视化噪声分析"""
+    def plot_noise_analysis_chart(self, feature_matrix_X: np.ndarray, target_y: np.ndarray, dataset_info: Dict[str, Any]):
+        """visualize noise analysis
+        Args:
+            feature_matrix_X: feature matrix (sample_number x feature_number)
+            target_y: target variable (sample_number x 1)
+            dataset_info: dictionary containing dataset information
+        """
         fig, axes = plt.subplots(2, 2, figsize=(12, 10))
         
-        # 1. 残差 vs 预测值（显示异方差）
-        y_pred_clean = X @ info['true_beta']
-        residuals = y - y_pred_clean
+        # 1. residual vs predicted values (show heteroscedasticity)
+        y_pred_clean = feature_matrix_X @ dataset_info['true_beta_coeffs']
+        residuals = target_y - y_pred_clean
         
         axes[0, 0].scatter(y_pred_clean, residuals, alpha=0.6)
         axes[0, 0].axhline(y=0, color='r', linestyle='--')
@@ -219,24 +237,24 @@ class HeteroscedasticDataset:
         axes[0, 0].set_ylabel('Residuals')
         axes[0, 0].set_title('Residuals vs Predicted (Heteroscedasticity)')
         
-        # 2. 特征空间中的噪声分布
-        if self.noise_type == 'heteroscedastic':
-            feature_indicator = X[:, 0] + 0.5 * X[:, 1] - 0.3 * X[:, 2]
+        # 2. noise distribution in feature space
+        if self.noise_pattern == 'heteroscedastic':
+            feature_indicator = feature_matrix_X[:, 0] + 0.5 * feature_matrix_X[:, 1] - 0.3 * feature_matrix_X[:, 2]
             scatter = axes[0, 1].scatter(feature_indicator, residuals, 
                                        c=np.abs(residuals), cmap='viridis', alpha=0.6)
             axes[0, 1].set_xlabel('Feature Indicator (X0 + 0.5*X1 - 0.3*X2)')
             axes[0, 1].set_ylabel('Residuals')
             axes[0, 1].set_title('Noise vs Feature Indicator')
             plt.colorbar(scatter, ax=axes[0, 1])
-        elif self.noise_type == 'feature_dependent':
-            scatter = axes[0, 1].scatter(X[:, 0], residuals, 
+        elif self.noise_pattern == 'feature_dependent':
+            scatter = axes[0, 1].scatter(feature_matrix_X[:, 0], residuals, 
                                        c=np.abs(residuals), cmap='viridis', alpha=0.6)
             axes[0, 1].set_xlabel('First Feature')
             axes[0, 1].set_ylabel('Residuals')
             axes[0, 1].set_title('Noise vs First Feature')
             plt.colorbar(scatter, ax=axes[0, 1])
         else:
-            feature_sum = np.sum(X[:, :3], axis=1)
+            feature_sum = np.sum(feature_matrix_X[:, :3], axis=1)
             scatter = axes[0, 1].scatter(feature_sum, residuals, 
                                        c=np.abs(residuals), cmap='viridis', alpha=0.6)
             axes[0, 1].set_xlabel('Sum of First 3 Features')
@@ -244,13 +262,13 @@ class HeteroscedasticDataset:
             axes[0, 1].set_title('Noise vs Feature Space')
             plt.colorbar(scatter, ax=axes[0, 1])
         
-        # 3. 真实系数 vs 索引
-        axes[1, 0].bar(range(len(info['true_beta'])), info['true_beta'])
+        # 3. true coefficients vs index
+        axes[1, 0].bar(range(len(dataset_info['true_beta_coeffs'])), dataset_info['true_beta_coeffs'])
         axes[1, 0].set_xlabel('Feature Index')
         axes[1, 0].set_ylabel('True Coefficient')
         axes[1, 0].set_title('True Coefficients')
         
-        # 4. 噪声分布直方图
+        # 4. noise distribution histogram
         axes[1, 1].hist(residuals, bins=30, alpha=0.7, density=True)
         axes[1, 1].set_xlabel('Residuals')
         axes[1, 1].set_ylabel('Density')
@@ -259,9 +277,9 @@ class HeteroscedasticDataset:
         plt.tight_layout()
         plt.show()
         
-        # 打印噪声统计信息
-        print("噪声统计信息:")
-        for key, value in info['noise_variance_by_region'].items():
+        # print noise statistical information
+        print("noise statistical information:")
+        for key, value in dataset_info['noise_variance_by_regions'].items():
             print(f"{key}: {value:.4f}")
         
         dataset_filename = "heteroscedastic_dataset.png"
@@ -271,64 +289,59 @@ class HeteroscedasticDataset:
         plt.savefig(os.path.join(fig_dir, dataset_filename), dpi=300, bbox_inches='tight')
 
 
-def create_comparison_datasets(n_samples: int = 500, n_features: int = 15) -> Dict[str, Tuple]:
-    """
-    创建多个不同类型的数据集用于比较研究
-    
+def create_comparison_datasets(sample_count: int = 500, feature_count: int = 15) -> Dict[str, Tuple]:
+    """create multiple different types of datasets for comparison study
     Args:
-        n_samples: 样本数量
-        n_features: 特征维度
-        
+        sample_count: number of samples
+        feature_count: feature dimension
     Returns:
-        包含不同噪声类型数据集的字典
+        dataset_collection: dictionary containing different noise type datasets
     """
-    datasets = {}
-    noise_types = ['heteroscedastic', 'mixed_distribution', 'outlier_prone', 'feature_dependent']
+    dataset_collection = {}
+    noise_pattern_types = ['heteroscedastic', 'mixed_distribution', 'outlier_prone', 'feature_dependent']
     
-    for noise_type in noise_types:
-        generator = HeteroscedasticDataset(
-            n_samples=n_samples,
-            n_features=n_features,
-            n_informative=6,  # 增加有用特征数量
-            noise_type=noise_type,
-            random_state=42
+    for noise_pattern_type in noise_pattern_types:
+        data_generator = HeteroscedasticDataGenerator(
+            sample_number=sample_count,
+            feature_number=feature_count,
+            informative_number=6,  # increase useful feature number
+            noise_pattern=noise_pattern_type,
+            random_seed=42
         )
         
-        X, y, info = generator.generate_dataset()
-        datasets[noise_type] = (X, y, info)
+        feature_matrix_X, target_y, dataset_info = data_generator.generate_complete_dataset()
+        dataset_collection[noise_pattern_type] = (feature_matrix_X, target_y, dataset_info)
     
-    return datasets
+    return dataset_collection
 
 
 
 if __name__ == "__main__":
-    # 示例用法
-    print("生成异方差数据集示例...")
-    # 创建数据集生成器
-    dataset_generator = HeteroscedasticDataset(
-        n_samples=800,
-        n_features=12,
-        n_informative=4,
-        noise_type='heteroscedastic',
-        random_state=42
+    print("generating heteroscedastic dataset example")
+    my_dataset_generator = HeteroscedasticDataGenerator(
+        sample_number=800,
+        feature_number=12,
+        informative_number=4,
+        noise_pattern='heteroscedastic',
+        random_seed=42
     )
     
-    # 生成数据集
-    X, y, info = dataset_generator.generate_dataset()
+    # generate dataset
+    feature_matrix_X, target_y, dataset_info = my_dataset_generator.generate_complete_dataset()
     
-    print(f"数据集形状: X={X.shape}, y={y.shape}")
-    print(f"真实有用特征索引: {info['informative_features']}")
-    print(f"真实系数: {info['true_beta'][info['informative_features']]}")
+    print(f"dataset shape: X={feature_matrix_X.shape}, y={target_y.shape}")
+    print(f"true useful feature indices: {dataset_info['informative_feature_list']}")
+    print(f"true coefficients: {dataset_info['true_beta_coeffs'][dataset_info['informative_feature_list']]}")
     
-    # 可视化分析
-    dataset_generator.plot_noise_analysis(X, y, info)
+    # visualization analysis
+    my_dataset_generator.plot_noise_analysis_chart(feature_matrix_X, target_y, dataset_info)
     
-    # 创建对比数据集
-    print("\n创建多种噪声类型的对比数据集...")
-    comparison_datasets = create_comparison_datasets()
+    # create comparison datasets
+    print("\ncreate multiple noise type comparison datasets...")
+    comparison_dataset_collection = create_comparison_datasets()
     
-    for noise_type, (X_comp, y_comp, info_comp) in comparison_datasets.items():
-        print(f"\n{noise_type} 数据集:")
-        print(f"  噪声方差: {info_comp['noise_variance_by_region']['overall_noise_var']:.4f}")
+    for noise_pattern_type, (X_comparison, y_comparison, info_comparison) in comparison_dataset_collection.items():
+        print(f"\n{noise_pattern_type} dataset:")
+        print(f"  noise variance: {info_comparison['noise_variance_by_regions']['overall_noise_var']:.4f}")
 
 

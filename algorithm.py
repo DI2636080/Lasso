@@ -1,309 +1,342 @@
 import numpy as np
 
 def soft_threshold(rho, lam):
-    """软阈值"""
+    """soft threshold function
+    Args:
+        rho: input value (can be scalar or numpy array)
+        lam: threshold value (non-negative)
+    Returns:
+        Soft-thresholded value (same shape as rho)
+    """
     return np.sign(rho) * np.maximum(0.0, np.abs(rho) - lam)
 
 def lasso_coordinate_descent(X, y, lam, num_iter=10000, tol=1e-4):
-    """
-    坐标下降求解 (1/2n)||y - Xβ||² + λ||β||₁
-    假设 y 已减去均值（或不关心截距）；X 未必标准化
+    """coordinate descent method to solve (1/2n)||y - Xβ||² + λ||β||₁
+    Args:
+        X: design matrix (n x p)
+        y: response variable (n x 1)
+        lam: regularization parameter
+        num_iter: maximum iteration number
+        tol: convergence tolerance
+    Returns:
+        beta: regression coefficients (p x 1)
     """
     n, p = X.shape
     beta = np.zeros(p)
     
-    # 预先计算每列的平方范数，节省循环内重复工作
     col_norm = (X ** 2).sum(axis=0) / n       # (1/n)‖X_j‖²
     
     for _ in range(num_iter):
-        beta_old = beta.copy()
-        
+        beta_old = beta.copy()      
         for j in range(p):
-            # 当前列剔除后的残差
             r_j = y - X @ beta + X[:, j] * beta[j]
             rho = (X[:, j] @ r_j) / n          # (1/n) X_jᵀ r_j
-            
-            # 一维闭式更新 + 软阈值
+
             beta[j] = soft_threshold(rho, lam) / col_norm[j]
         
-        # 收敛判停
         if np.max(np.abs(beta - beta_old)) < tol:
             break
     
     return beta
 
-def ista(X, y, lambda_, num_iterations=1000, step_size=0.01):
-    """迭代收缩阈值法（ISTA）"""
-    n, p = X.shape
-    beta = np.zeros(p)  # 初始化回归系数
-    for _ in range(num_iterations):
-        # 计算梯度
-        residual = y - X @ beta
-        gradient = -2 * X.T @ residual / n
-        
-        # 更新回归系数
-        beta = soft_threshold(beta - step_size * gradient, lambda_ * step_size)
-    return beta
-
-def fista(X, y, lambda_, num_iterations=1000, step_size=None):
-    """快速迭代收缩阈值法（FISTA）"""
-    n, p = X.shape
-    beta = np.zeros(p)  # 初始化回归系数
-    y_prev = np.copy(beta)  # 初始化动量项
-    t = 1  # 动量参数
-    
-    # 如果没有提供步长，则计算 Lipschitz 常数的倒数
-    if step_size is None:
-        L = np.linalg.norm(X.T @ X, 2) / n  # 最大特征值 / n
-        step_size = 1.0 / L
-    
-    for _ in range(num_iterations):
-        # 计算梯度（使用动量项 y_prev）
-        residual = X @ y_prev - y
-        gradient = X.T @ residual / n
-        
-        # 更新回归系数（软阈值）
-        beta_new = soft_threshold(y_prev - step_size * gradient, lambda_ * step_size)
-        
-        # 更新动量项（Nesterov 加速）
-        t_new = (1 + np.sqrt(1 + 4 * t**2)) / 2
-        y_new = beta_new + (t - 1) / t_new * (beta_new - beta)
-        
-        # 更新 beta, y_prev, t
-        beta, y_prev, t = beta_new, y_new, t_new
-        
-    return beta
-
-def weighted_lasso_coordinate_descent(X, y, weights, lam, num_iter=10000, tol=1e-4):
-    """
-    加权坐标下降求解 (1/2n)||y - Xβ||² + λ∑(w_j|β_j|)
-    其中 weights 是每个特征的权重向量
-    
-    参数:
-    X: 设计矩阵 (n x p)
-    y: 响应变量 (n x 1)
-    weights: 特征权重向量 (p x 1)，权重越大惩罚越强
-    lam: 正则化参数
-    num_iter: 最大迭代次数
-    tol: 收敛容忍度
+def ista(X, y, lambda_, num_iterations=1000, step_size=None, tol=1e-4):
+    """Iterative Shrinkage-Thresholding Algorithm
+    Args:
+        X: design matrix (n x p)
+        y: response variable (n x 1)
+        lambda_: regularization parameter
+        num_iterations: iteration number
+        step_size: step size (if None then auto compute)
+        tol: convergence tolerance
+    Returns:
+        beta: regression coefficients (p x 1)
     """
     n, p = X.shape
     beta = np.zeros(p)
     
-    # 确保权重为正数
+    # if no step size provided, calculate reciprocal of Lipschitz constant
+    if step_size is None:
+        L = np.linalg.norm(X.T @ X, 2) / n  # maximum eigenvalue / n
+        step_size = 1.0 / L
+    
+    for iteration in range(num_iterations):
+        beta_old = beta.copy()
+        residual = y - X @ beta
+        gradient = -2 * X.T @ residual / n
+        
+        beta = soft_threshold(beta - step_size * gradient, lambda_ * step_size)
+        
+        # check convergence
+        if np.max(np.abs(beta - beta_old)) < tol:
+            break
+    
+    return beta
+
+def fista(X, y, lambda_, num_iterations=1000, step_size=None, tol=1e-4):
+    """Fast Iterative Shrinkage-Thresholding Algorithm
+    Args:
+        X: design matrix (n x p)
+        y: response variable (n x 1)
+        lambda_: regularization parameter
+        num_iterations: iteration number
+        step_size: step size (if None then auto compute)
+        tol: convergence tolerance
+    Returns:
+        beta: regression coefficients (p x 1)
+    """
+    n, p = X.shape
+    beta = np.zeros(p)  
+    y_prev = np.copy(beta) 
+    t = 1  # momentum parameter
+    
+    # if no step size provided, then calculate reciprocal of Lipschitz constant
+    if step_size is None:
+        L = np.linalg.norm(X.T @ X, 2) / n  # maximum eigenvalue / n
+        step_size = 1.0 / L
+    
+    for iteration in range(num_iterations):
+        beta_old = beta.copy()
+        residual = X @ y_prev - y
+        gradient = X.T @ residual / n
+        
+        beta_new = soft_threshold(y_prev - step_size * gradient, lambda_ * step_size)
+        
+        t_new = (1 + np.sqrt(1 + 4 * t**2)) / 2
+        y_new = beta_new + (t - 1) / t_new * (beta_new - beta)
+        
+        beta, y_prev, t = beta_new, y_new, t_new
+        
+        # check convergence
+        if np.max(np.abs(beta - beta_old)) < tol:
+            break
+        
+    return beta
+
+def weighted_lasso_coordinate_descent(X, y, weights, lam, num_iter=10000, tol=1e-4):
+    """weighted coordinate descent to solve (1/2n)||y - Xβ||² + λ∑(w_j|β_j|)
+    Args:
+        X: design matrix (n x p)
+        y: response variable (n x 1)
+        weights: feature weight vector (p x 1), bigger weight means stronger penalty
+        lam: regularization parameter
+        num_iter: maximum iteration number
+        tol: convergence tolerance
+    Returns:
+        beta: regression coefficients (p x 1)
+    """
+    n, p = X.shape
+    beta = np.zeros(p)
+    
+    # make sure weights are positive numbers
     weights = np.abs(weights)
     if len(weights) != p:
-        raise ValueError(f"权重向量长度 ({len(weights)}) 必须等于特征数量 ({p})")
+        raise ValueError(f"weight vector length ({len(weights)}) must equal feature number ({p})")
     
-    # 预先计算每列的平方范数
+    # pre-compute squared norm for each column
     col_norm = (X ** 2).sum(axis=0) / n
     
     for iteration in range(num_iter):
         beta_old = beta.copy()
         
         for j in range(p):
-            # 当前列剔除后的残差
             r_j = y - X @ beta + X[:, j] * beta[j]
             rho = (X[:, j] @ r_j) / n
             
-            # 加权软阈值：使用 weights[j] * lam 作为阈值
+            # weighted soft threshold: use weights[j] * lam as threshold
             weighted_threshold = weights[j] * lam
             beta[j] = soft_threshold(rho, weighted_threshold) / col_norm[j]
         
-        # 收敛判停
         if np.max(np.abs(beta - beta_old)) < tol:
-            print(f"加权坐标下降在第 {iteration+1} 次迭代后收敛")
             break
     
     return beta
 
-def weighted_ista(X, y, weights, lambda_, num_iterations=1000, step_size=0.01):
-    """
-    加权迭代收缩阈值法（Weighted ISTA）
-    目标函数: (1/2n)||y - Xβ||² + λ∑(w_j|β_j|)
-    
-    参数:
-    X: 设计矩阵 (n x p)
-    y: 响应变量 (n x 1)
-    weights: 特征权重向量 (p x 1)
-    lambda_: 正则化参数
-    num_iterations: 迭代次数
-    step_size: 步长
+def weighted_ista(X, y, weights, lambda_, num_iterations=1000, step_size=None, tol=1e-4):
+    """Weighted ISTA method - weighted iterative shrinkage thresholding algorithm
+    Args:
+        X: design matrix (n x p)
+        y: response variable (n x 1)
+        weights: feature weight vector (p x 1)
+        lambda_: regularization parameter
+        num_iterations: iteration number
+        step_size: step size (if None then auto compute)
+        tol: convergence tolerance
+    Returns:
+        beta: regression coefficients (p x 1)
     """
     n, p = X.shape
     beta = np.zeros(p)
     
-    # 确保权重为正数
+    # make sure weights are positive numbers
     weights = np.abs(weights)
     if len(weights) != p:
-        raise ValueError(f"权重向量长度 ({len(weights)}) 必须等于特征数量 ({p})")
+        raise ValueError(f"weight vector length ({len(weights)}) must equal feature number ({p})")
+    
+    # if no step size provided, calculate reciprocal of Lipschitz constant
+    if step_size is None:
+        L = np.linalg.norm(X.T @ X, 2) / n  # maximum eigenvalue / n
+        step_size = 1.0 / L
     
     for iteration in range(num_iterations):
-        # 计算梯度（损失函数对β的导数）
+        beta_old = beta.copy()
         residual = y - X @ beta
         gradient = -2 * X.T @ residual / n
         
-        # 梯度步
         temp_beta = beta - step_size * gradient
         
-        # 对每个分量应用加权软阈值
         for j in range(p):
             weighted_threshold = weights[j] * lambda_ * step_size
             beta[j] = soft_threshold(temp_beta[j], weighted_threshold)
+        
+        # check convergence
+        if np.max(np.abs(beta - beta_old)) < tol:
+            break
     
     return beta
 
-def weighted_fista(X, y, weights, lambda_, num_iterations=1000, step_size=None):
-    """
-    加权快速迭代收缩阈值法（Weighted FISTA）
-    目标函数: (1/2n)||y - Xβ||² + λ∑(w_j|β_j|)
-    
-    参数:
-    X: 设计矩阵 (n x p)
-    y: 响应变量 (n x 1)
-    weights: 特征权重向量 (p x 1)
-    lambda_: 正则化参数
-    num_iterations: 迭代次数
-    step_size: 步长（如果为None则自动计算）
+def weighted_fista(X, y, weights, lambda_, num_iterations=1000, step_size=None, tol=1e-4):
+    """Weighted FISTA method - weighted fast iterative shrinkage thresholding algorithm
+    Args:
+        X: design matrix (n x p)
+        y: response variable (n x 1)
+        weights: feature weight vector (p x 1)
+        lambda_: regularization parameter
+        num_iterations: iteration number
+        step_size: step size (if None then auto compute)
+        tol: convergence tolerance
+    Returns:
+        beta: regression coefficients (p x 1)
     """
     n, p = X.shape
     beta = np.zeros(p)
     y_prev = np.copy(beta)
     t = 1
     
-    # 确保权重为正数
+    # make sure weights are positive numbers
     weights = np.abs(weights)
     if len(weights) != p:
-        raise ValueError(f"权重向量长度 ({len(weights)}) 必须等于特征数量 ({p})")
+        raise ValueError(f"weight vector length ({len(weights)}) must equal feature number ({p})")
     
-    # 自动计算步长
     if step_size is None:
         L = np.linalg.norm(X.T @ X, 2) / n
         step_size = 1.0 / L
     
     for iteration in range(num_iterations):
-        # 计算梯度（使用动量项 y_prev）
+        beta_old = beta.copy()
         residual = X @ y_prev - y
         gradient = X.T @ residual / n
-        
-        # 梯度步
+
         temp_beta = y_prev - step_size * gradient
         
-        # 对每个分量应用加权软阈值
+
         beta_new = np.zeros(p)
         for j in range(p):
             weighted_threshold = weights[j] * lambda_ * step_size
             beta_new[j] = soft_threshold(temp_beta[j], weighted_threshold)
         
-        # Nesterov 动量更新
+        # Nesterov momentum update
         t_new = (1 + np.sqrt(1 + 4 * t**2)) / 2
         y_new = beta_new + (t - 1) / t_new * (beta_new - beta)
         
-        # 更新变量
+        # update variables
         beta, y_prev, t = beta_new, y_new, t_new
+        
+        # check convergence
+        if np.max(np.abs(beta - beta_old)) < tol:
+            break
     
     return beta
 
-def adaptive_weights(X, y, method='variance', ridge_alpha=1.0):
+def calculate_adaptive_weights(data_X, target_y, weight_method='variance', ridge_alpha_param=1.0):
+    """compute adaptive weights for weighted Lasso regression
+    Args:
+        data_X: design matrix (n x p)
+        target_y: response variable (n x 1)
+        weight_method: weight calculation method
+            - 'variance': based on reciprocal of feature variance
+            - 'correlation': based on reciprocal of correlation with target variable
+            - 'ridge': based on reciprocal of ridge regression coefficients
+            - 'information': based on information gain weights
+            - 'stability': based on feature stability weights
+        ridge_alpha_param: ridge regression regularization parameter (only used when weight_method='ridge')
+    Returns:
+        weight_vector: weight vector (p x 1)
     """
-    计算自适应权重，用于加权Lasso回归
+    sample_num, feature_num = data_X.shape
     
-    参数:
-    X: 设计矩阵 (n x p)
-    y: 响应变量 (n x 1)
-    method: 权重计算方法
-        - 'variance': 基于特征方差的倒数
-        - 'correlation': 基于与目标变量相关性的倒数
-        - 'ridge': 基于岭回归系数的倒数
-        - 'noise_adaptive': 基于噪声自适应权重
-        - 'information': 基于信息增益的权重
-        - 'stability': 基于特征稳定性的权重
-        - 'uniform': 均匀权重
-    ridge_alpha: 岭回归的正则化参数（仅在method='ridge'时使用）
-    
-    返回:
-    weights: 权重向量 (p x 1)
-    """
-    n, p = X.shape
-    
-    if method == 'variance':
-        # 改进：基于特征方差和信噪比的综合权重
-        variances = np.var(X, axis=0)
-        # 计算每个特征与目标的相关性作为信号强度
-        correlations = np.abs(np.corrcoef(X.T, y)[:-1, -1])
-        # 信噪比：相关性/方差，高信噪比的特征权重小（惩罚轻）
-        snr = correlations / (np.sqrt(variances) + 1e-8)
-        weights = 1.0 / (snr + 1e-8)
+    if weight_method == 'variance':
+        # comprehensive weights based on feature variance and signal-to-noise ratio
+        feature_variances = np.var(data_X, axis=0)
+        correlation_values = np.abs(np.corrcoef(data_X.T, target_y)[:-1, -1])
+        snr_values = correlation_values / (np.sqrt(feature_variances) + 1e-8)
+        weight_vector = 1.0 / (snr_values + 1e-8)
         
-    elif method == 'correlation':
-        # 改进：基于条件相关性，避免多重共线性影响
-        correlations = np.abs(np.corrcoef(X.T, y)[:-1, -1])
-        # 计算特征间的平均相关性（多重共线性指标）
-        X_corr = np.abs(np.corrcoef(X.T))
-        np.fill_diagonal(X_corr, 0)  # 移除对角线
-        multicollinearity = np.mean(X_corr, axis=1)
+    elif weight_method == 'correlation':
+        # based on conditional correlation, avoid multicollinearity effect
+        correlation_values = np.abs(np.corrcoef(data_X.T, target_y)[:-1, -1])
+        X_correlation_matrix = np.abs(np.corrcoef(data_X.T))
+        np.fill_diagonal(X_correlation_matrix, 0) 
+        multicollinearity_scores = np.mean(X_correlation_matrix, axis=1)
+        adjusted_correlation = correlation_values / (1 + multicollinearity_scores)
+        weight_vector = 1.0 / (adjusted_correlation + 1e-8)
         
-        # 综合考虑与目标的相关性和多重共线性
-        adjusted_correlation = correlations / (1 + multicollinearity)
-        weights = 1.0 / (adjusted_correlation + 1e-8)
-        
-    elif method == 'ridge':
-        # 基于岭回归系数：系数大的特征权重小
+    elif weight_method == 'ridge':
+        # based on ridge regression coefficients: features with large coefficients get small weights
         from sklearn.linear_model import Ridge
-        ridge = Ridge(alpha=ridge_alpha)
-        ridge.fit(X, y)
-        ridge_coefs = np.abs(ridge.coef_)
-        weights = 1.0 / (ridge_coefs + 1e-8)
+        ridge_model = Ridge(alpha=ridge_alpha_param)
+        ridge_model.fit(data_X, target_y)
+        ridge_coefficient_values = np.abs(ridge_model.coef_)
+        weight_vector = 1.0 / (ridge_coefficient_values + 1e-8)
                 
-    elif method == 'information':
-        # 新方法：基于互信息的权重
+    elif weight_method == 'information':
+        #  weights based on mutual information
         from sklearn.feature_selection import mutual_info_regression
+        mutual_info_scores = mutual_info_regression(data_X, target_y, random_state=42)
+        weight_vector = 1.0 / (mutual_info_scores + 1e-8)
         
-        # 计算每个特征与目标变量的互信息
-        mi_scores = mutual_info_regression(X, y, random_state=42)
-        # 互信息高的特征权重小（惩罚轻）
-        weights = 1.0 / (mi_scores + 1e-8)
-        
-    elif method == 'stability':
-        # 新方法：基于Bootstrap稳定性的权重
+    elif weight_method == 'stability':
+        # weights based on Bootstrap stability
         from sklearn.utils import resample
         
-        n_bootstrap = 50
-        feature_stability = np.zeros(p)
+        bootstrap_num = 50
+        feature_stability_scores = np.zeros(feature_num)
         
-        for i in range(n_bootstrap):
-            # Bootstrap采样
-            X_boot, y_boot = resample(X, y, random_state=i)
+        for bootstrap_idx in range(bootstrap_num):
+            # Bootstrap sampling
+            X_bootstrap, y_bootstrap = resample(data_X, target_y, random_state=bootstrap_idx)
             
-            # 在Bootstrap样本上训练简单Lasso
             try:
                 from sklearn.linear_model import Lasso
-                lasso_boot = Lasso(alpha=0.01, max_iter=1000)
-                lasso_boot.fit(X_boot, y_boot)
-                # 记录非零系数
-                selected = np.abs(lasso_boot.coef_) > 1e-6
-                feature_stability += selected.astype(int)
+                lasso_bootstrap = Lasso(alpha=0.01, max_iter=1000)
+                lasso_bootstrap.fit(X_bootstrap, y_bootstrap)
+                selected_features = np.abs(lasso_bootstrap.coef_) > 1e-6
+                feature_stability_scores += selected_features.astype(int)
             except:
                 continue
-        
-        # 稳定性低的特征权重大（更强惩罚）
-        stability_scores = feature_stability / n_bootstrap
-        weights = 1.0 / (stability_scores + 1e-8)
+        stability_ratios = feature_stability_scores / bootstrap_num
+        weight_vector = 1.0 / (stability_ratios + 1e-8)
         
     else:
-        raise ValueError(f"未知的权重计算方法: {method}")
+        raise ValueError(f"unknown weight calculation method: {weight_method}")
     
-    # 标准化权重使其平均值为1
-    weights = weights / np.mean(weights)
+    # normalize weights so that mean value is 1
+    weight_vector = weight_vector / np.mean(weight_vector)
     
-    print(f"使用方法 '{method}' 计算的权重: {weights[:5]}... (前5个特征)")
-    return weights
+    print(f"using method '{weight_method}' calculated weights: {weight_vector[:5]}... (first 5 features)")
+    return weight_vector
 
-def skrlearn_lasso(X, y, lam):
+def sklearn_lasso_method(data_X, target_y, lambda_param):
+    """use sklearn Lasso implementation
+    Args:
+        data_X: design matrix (n x p)
+        target_y: response variable (n x 1)
+        lambda_param: regularization parameter
+    Returns:
+        coef_: regression coefficients (p x 1)
+    """
     import sklearn.linear_model
-    """使用 sklearn 的 Lasso 实现"""
-    lasso = sklearn.linear_model.Lasso(alpha=lam, max_iter=1000)
-    lasso.fit(X, y)
+    sklearn_lasso = sklearn.linear_model.Lasso(alpha=lambda_param, max_iter=1000)
+    sklearn_lasso.fit(data_X, target_y)
 
-    return lasso.coef_
+    return sklearn_lasso.coef_
 
